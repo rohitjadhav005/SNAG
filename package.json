@@ -1,0 +1,40 @@
+{
+  "name": "snag-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web",
+    "server": "node --env-file=.env server/index.js",
+    "db:migrate": "node --env-file=.env server/migrate.js",
+    "admin:create": "node --env-file=.env server/create-admin.js"
+  },
+  "dependencies": {
+    "@expo-google-fonts/smooch-sans": "^0.4.2",
+    "@expo/metro-runtime": "~58.0.19",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "^58.1.5",
+    "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.18",
+    "expo-font": "~58.0.12",
+    "expo-secure-store": "~58.0.4",
+    "expo-sharing": "~58.0.25",
+    "expo-status-bar": "~58.0.6",
+    "pg": "^8.23.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
