@@ -25,7 +25,7 @@ A mobile-first SNAG prototype built with Expo and React Native. It includes acco
    npm run admin:create
    ```
 
-6. Start the API in one terminal:
+6. Start the API in one terminal. It serves HTTP for local web development and HTTPS on port `4443` for the Android preview APK:
 
    ```sh
    npm run server
@@ -39,7 +39,7 @@ A mobile-first SNAG prototype built with Expo and React Native. It includes acco
 
 Open `http://localhost:8081`. Users can create their own regular accounts from the sign-in screen. Admin role assignment is only available through `npm run admin:create` and is never accepted from the public registration form.
 
-The app derives the API host from the current browser address on web and from Expo’s development host on native. If you use a proxy or need to override it, set `EXPO_PUBLIC_API_URL` to your computer’s LAN address, such as `http://192.168.1.20:4100/api`, then restart Expo. `localhost` on a phone points to the phone itself.
+The Android preview APK uses `https://192.168.0.119:4443/api`; keep the phone and computer on the same Wi-Fi and reserve that computer IP in your router if possible. `localhost` on a phone points to the phone itself.
 
 ## API routes
 
@@ -52,3 +52,4 @@ The app derives the API host from the current browser address on web and from Ex
 - `GET /api/admin/summary` (admin only)
 
 PostgreSQL credentials and the signing secret stay in the server environment. Native app tokens use Expo SecureStore; the web preview stores its token in browser storage.
+# SNAG
