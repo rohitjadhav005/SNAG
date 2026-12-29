@@ -5,12 +5,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "splash": {
-      "backgroundColor": "#FFFCF9"
-    },
+    "icon": "./assets/brand/snag-icon.png",
     "android": {
       "package": "com.snag.mobile",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/brand/snag-icon-foreground.png",
         "backgroundColor": "#FFFCF9"
       }
     },
@@ -21,7 +20,16 @@
       "expo-sharing",
       "expo-status-bar",
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/brand/snag-icon-foreground.png",
+          "imageWidth": 128,
+          "backgroundColor": "#17243A"
+        }
+      ],
+      "./plugins/with-snag-local-ca"
     ],
     "extra": {
       "eas": {

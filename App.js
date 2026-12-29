@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Animated, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  Animated, AccessibilityInfo, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
   StatusBar, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Path, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -11,10 +11,12 @@ import * as Sharing from 'expo-sharing';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import { SmoochSans_400Regular, SmoochSans_500Medium, SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black } from '@expo-google-fonts/smooch-sans';
 import { snagLockupPaths } from './assets/brand/snag-paths';
 
 const USE_NATIVE = Platform.OS !== 'web';
+if (USE_NATIVE) SplashScreen.preventAutoHideAsync().catch(() => {});
 const easeOut = Easing.out(Easing.cubic);
 const easeOutBack = Easing.bezier(0.22, 1.35, 0.36, 1);
 
@@ -430,14 +432,19 @@ const categoryMeta = { 'Data wrangling':{icon:'{}',bg:'#DDF6F2',color:C.mintInk}
 const categoryIcon = category => categoryMeta[category] || categoryMeta.Other;
 const expoHost = Constants.expoConfig?.hostUri ? new URL(`http://${Constants.expoConfig.hostUri}`).hostname : '';
 const appHost = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.hostname : expoHost;
-const API_BASE = (process.env.EXPO_PUBLIC_API_URL || `http://${appHost || 'localhost'}:4100/api`).replace(/\/$/, '');
+const railwayApi = 'https://snag-production-2085f6e3.up.railway.app/api';
+const isRailwayHost = appHost.endsWith('.up.railway.app');
+const defaultApi = isRailwayHost || (Platform.OS !== 'web' && !expoHost)
+  ? railwayApi
+  : `http://${appHost || 'localhost'}:4100/api`;
+const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultApi).replace(/\/$/, '');
 const readAuthToken=()=>Platform.OS==='web'?AsyncStorage.getItem('snag-token'):SecureStore.getItemAsync('snag-token');
 const writeAuthToken=value=>Platform.OS==='web'?AsyncStorage.setItem('snag-token',value):SecureStore.setItemAsync('snag-token',value);
 const removeAuthToken=()=>Platform.OS==='web'?AsyncStorage.removeItem('snag-token'):SecureStore.deleteItemAsync('snag-token');
 async function apiRequest(path,{method='GET',token,body}={}){
   let response;
   try { response=await fetch(`${API_BASE}${path}`,{method,headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})}); }
-  catch { throw new Error(`Can’t reach SNAG’s server at ${API_BASE}. Start the API and PostgreSQL, then try again.`); }
+  catch { throw new Error(`Can’t reach SNAG’s server at ${API_BASE}. Please check your connection and try again.`); }
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||'Something went wrong. Please try again.');
   return data;
@@ -457,7 +464,7 @@ function SnagSplash({bg,ready,onDone}){
   const offY=Math.max(height*0.48,300);
 
   React.useEffect(()=>{
-    Animated.parallel([
+    const animation=Animated.parallel([
       Animated.timing(bgAnim,{toValue:1,duration:920,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
       Animated.sequence([
         Animated.delay(80),
@@ -466,7 +473,9 @@ function SnagSplash({bg,ready,onDone}){
         Animated.timing(scale,{toValue:1,duration:180,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
         Animated.delay(140),
       ]),
-    ]).start(()=>setAnimFinished(true));
+    ]);
+    animation.start(({finished})=>{if(finished)setAnimFinished(true);});
+    return ()=>animation.stop();
   },[bgAnim,join,scale,useNative]);
 
   React.useEffect(()=>{
@@ -502,7 +511,7 @@ function SnagSplash({bg,ready,onDone}){
 
   return <Animated.View pointerEvents="none" accessibilityLabel="Loading SNAG" style={[s.splashOverlay,{backgroundColor:bg||'#0D1522',opacity:fade}]}>
     <Animated.View style={[s.splashBg,bgStyle]}>
-      <StageDotGridBg isDark={true}/>
+      <StageDotGridBg isDark={true} nativeGrid/>
     </Animated.View>
 
     <Animated.View style={[s.splashMarkWrap,{transform:[{scale:Animated.multiply(scale,exitZoom)}]}]}>
@@ -521,9 +530,13 @@ function SnagSplash({bg,ready,onDone}){
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({ SmoochSans_400Regular, SmoochSans_500Medium, SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black });
-  if (!fontsLoaded) return <SafeAreaProvider><View style={{flex:1,backgroundColor:'#0D1522'}}><StageDotGridBg isDark={true}/></View></SafeAreaProvider>;
-  return <SafeAreaProvider><SNAG /></SafeAreaProvider>;
+  const [fontsLoaded, fontError] = useFonts({ SmoochSans_400Regular, SmoochSans_500Medium, SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black });
+  const ready = fontsLoaded || Boolean(fontError);
+  const handleLayout = React.useCallback(() => {
+    if (ready && USE_NATIVE) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+  if (!ready) return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}}><StageDotGridBg isDark={true} nativeGrid/></View></SafeAreaProvider>;
+  return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}} onLayout={handleLayout}><SNAG /></View></SafeAreaProvider>;
 }
 function SNAG() {
   const insets = useSafeAreaInsets();
@@ -697,7 +710,7 @@ function SNAG() {
   const nav = [['home','Home'],['history','History'],['quick','Quick snag'],['insights','Insights'],['library','Fix library']];
   const hasNav = Boolean(authUser && !isOnboarding);
   const navBottomPad = Math.max(insets.bottom, 10);
-  return <ThemeContext.Provider value={themeCtx}><SafeAreaView style={[s.safe,{backgroundColor:isFlowScreen?t.paper:t.stage}]} edges={isFlowScreen?['top','left','right','bottom']:['top','left','right']}><StatusBar barStyle={isFlowScreen&&!t.isDark?'dark-content':'light-content'} backgroundColor={isFlowScreen?t.paper:t.stage}/>
+  return <ThemeContext.Provider value={themeCtx}><SafeAreaView style={[s.safe,{backgroundColor:!splashDone?t.stage:isFlowScreen?t.paper:t.stage}]} edges={isFlowScreen?['top','left','right','bottom']:['top','left','right']}><StatusBar barStyle={splashDone&&isFlowScreen&&!t.isDark?'dark-content':'light-content'} backgroundColor={!splashDone?t.stage:isFlowScreen?t.paper:t.stage}/>
     <View style={[s.app,{maxWidth,paddingHorizontal:0,backgroundColor:t.paper},isFlowScreen&&{backgroundColor:t.paper}]}>
       <KeyboardAvoidingView style={s.flex} behavior={Platform.OS==='ios'?'padding':undefined} keyboardVerticalOffset={8}>
         <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[s.scroll,{paddingBottom:isFlowScreen?0:(hasNav?24:24),backgroundColor:t.paper},isFlowScreen&&{flexGrow:1}]}><ScreenTransition screenKey={screen} style={isFlowScreen?{flexGrow:1}:undefined}>{content()}</ScreenTransition></ScrollView>
@@ -732,7 +745,54 @@ function TicketTear({inset=18}){
     <View style={[s.ticketNotchRight,{backgroundColor:t.notchBg,borderColor:t.notchBorder}]}/>
   </View>;
 }
-function StageDotGridBg({isDark,pointerRef}){
+function NativeStageDotGrid({isDark}){
+  const {width,height}=useWindowDimensions();
+  const drift=React.useRef(new Animated.Value(0)).current;
+  React.useEffect(()=>{
+    let active=true;
+    let animation;
+    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{
+      if(!active||reduced)return;
+      animation=Animated.loop(Animated.sequence([
+        Animated.timing(drift,{toValue:1,duration:3200,easing:Easing.inOut(Easing.sin),useNativeDriver:true}),
+        Animated.timing(drift,{toValue:0,duration:3200,easing:Easing.inOut(Easing.sin),useNativeDriver:true}),
+      ]));
+      animation.start();
+    }).catch(()=>{});
+    return ()=>{active=false;animation?.stop();};
+  },[drift]);
+  const w=Math.max(width,1), h=Math.max(height,1);
+  return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
+    <Animated.View style={{position:'absolute',top:-60,left:-60,width:w+120,height:h+120,transform:[
+      {translateX:drift.interpolate({inputRange:[0,1],outputRange:[-12,18]})},
+      {translateY:drift.interpolate({inputRange:[0,1],outputRange:[-8,12]})},
+    ]}}>
+      <Svg width="100%" height="100%" viewBox={`0 0 ${w+120} ${h+120}`}>
+        <Defs>
+          <RadialGradient id="snagMintGlow" gradientUnits="userSpaceOnUse" cx={(w+120)*0.25} cy={(h+120)*0.4} r={Math.max(w*0.48,180)}>
+            <Stop offset="0" stopColor="#B1EDE8" stopOpacity={isDark?0.16:0.14}/>
+            <Stop offset="1" stopColor="#B1EDE8" stopOpacity={0}/>
+          </RadialGradient>
+          <RadialGradient id="snagCoralGlow" gradientUnits="userSpaceOnUse" cx={(w+120)*0.88} cy={(h+120)*0.62} r={Math.max(w*0.42,160)}>
+            <Stop offset="0" stopColor="#FF6978" stopOpacity={isDark?0.13:0.11}/>
+            <Stop offset="1" stopColor="#FF6978" stopOpacity={0}/>
+          </RadialGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#snagMintGlow)"/>
+        <Rect width="100%" height="100%" fill="url(#snagCoralGlow)"/>
+      </Svg>
+    </Animated.View>
+    <Svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+      <Defs>
+        <Pattern id="snagDots" width="26" height="26" patternUnits="userSpaceOnUse">
+          <Circle cx="13" cy="13" r="1.6" fill="#B1EDE8" fillOpacity={0.18}/>
+        </Pattern>
+      </Defs>
+      <Rect width="100%" height="100%" fill="url(#snagDots)"/>
+    </Svg>
+  </View>;
+}
+function StageDotGridBg({isDark,pointerRef,nativeGrid=false}){
   const canvasRef=React.useRef(null);
   React.useEffect(()=>{
     if(Platform.OS!=='web'||typeof document==='undefined')return;
@@ -832,7 +892,7 @@ function StageDotGridBg({isDark,pointerRef}){
     };
   },[isDark,pointerRef]);
 
-  if(Platform.OS!=='web')return <SnagThreadArt wide={false} subtle/>;
+  if(Platform.OS!=='web')return nativeGrid?<NativeStageDotGrid isDark={isDark}/>:<SnagThreadArt wide={false} subtle/>;
   return React.createElement('canvas',{
     ref:canvasRef,
     'aria-hidden':'true',

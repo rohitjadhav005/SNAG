@@ -1,9 +1,13 @@
 const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
 const { randomInt } = require('node:crypto');
 const pool = require('./db');
 const { hashPassword, verifyPassword, signToken, readToken, hashOtp, verifyOtpHash } = require('./auth');
 
-const port = Number(process.env.API_PORT || 4100);
+const port = Number(process.env.PORT || process.env.API_PORT || 4100);
+const tlsPort = Number(process.env.TLS_API_PORT || 4443);
 const allowedOrigin = process.env.CORS_ORIGIN || '*';
 
 function send(res, status, value) {
@@ -316,5 +320,17 @@ async function route(req, res) {
 
 const server = http.createServer((req,res)=>{ route(req,res); });
 server.listen(port,'0.0.0.0',()=>console.log(`SNAG API listening on http://localhost:${port} (OTP mode: ${OTP_MODE})`));
-async function stop(){server.close();await pool.end();process.exit(0);}
+const tlsKeyPath = process.env.SNAG_TLS_KEY_PATH || path.join(__dirname,'certs','snag-server.key');
+const tlsCertPath = process.env.SNAG_TLS_CERT_PATH || path.join(__dirname,'certs','snag-server.crt');
+let tlsServer;
+if (fs.existsSync(tlsKeyPath) && fs.existsSync(tlsCertPath)) {
+  tlsServer = https.createServer({key:fs.readFileSync(tlsKeyPath),cert:fs.readFileSync(tlsCertPath)},(req,res)=>{ route(req,res); });
+  tlsServer.listen(tlsPort,'0.0.0.0',()=>console.log(`SNAG secure API listening on https://localhost:${tlsPort}`));
+} else {
+  console.warn('SNAG HTTPS is not configured; add server/certs/snag-server.key and snag-server.crt to enable it.');
+}
+async function stop(){
+  await Promise.all([new Promise(resolve=>server.close(resolve)),tlsServer&&new Promise(resolve=>tlsServer.close(resolve))].filter(Boolean));
+  await pool.end();process.exit(0);
+}
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
