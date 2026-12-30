@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Animated, AccessibilityInfo, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  Animated, AccessibilityInfo, ActivityIndicator, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
   StatusBar, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
 } from 'react-native';
-import Svg, { Circle, Defs, Path, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -12,11 +12,25 @@ import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { SmoochSans_400Regular, SmoochSans_500Medium, SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black } from '@expo-google-fonts/smooch-sans';
+import * as Haptics from 'expo-haptics';
+import { SmoochSans_600SemiBold } from '@expo-google-fonts/smooch-sans/600SemiBold';
+import { SmoochSans_700Bold } from '@expo-google-fonts/smooch-sans/700Bold';
+import { SmoochSans_800ExtraBold } from '@expo-google-fonts/smooch-sans/800ExtraBold';
+import { SmoochSans_900Black } from '@expo-google-fonts/smooch-sans/900Black';
 import { snagLockupPaths } from './assets/brand/snag-paths';
 
 const USE_NATIVE = Platform.OS !== 'web';
 if (USE_NATIVE) SplashScreen.preventAutoHideAsync().catch(() => {});
+function haptic(kind = 'tap') {
+  if (!USE_NATIVE) return;
+  try {
+    if (kind === 'heavy') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    else if (kind === 'select') Haptics.selectionAsync().catch(() => {});
+    else if (kind === 'success') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    else if (kind === 'error') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  } catch {}
+}
 const easeOut = Easing.out(Easing.cubic);
 const easeOutBack = Easing.bezier(0.22, 1.35, 0.36, 1);
 
@@ -30,20 +44,134 @@ function Reveal({children,delay=0,y=14,duration=360,style}){
   return <Animated.View style={[style,{opacity:anim,transform:[{translateY:anim.interpolate({inputRange:[0,1],outputRange:[y,0]})}]}]}>{children}</Animated.View>;
 }
 
+const DOCK_ORDER = { home: 0, history: 1, quick: 2, insights: 3, library: 4 };
+const easePro = Easing.bezier(0.2, 0, 0, 1);
+const easeFade = Easing.bezier(0.25, 0.1, 0.25, 1);
+
+const TransitionContext = React.createContext({ anim: null, kind: 'fade' });
+
+function pickTransition(from, to) {
+  if (!from || from === to) return 'fade';
+  if (to === 'quick') return 'sheetUp';
+  if (to === 'detail') return 'pushRight';
+  if (from === 'detail') return 'popLeft';
+  if (to === 'profile') return 'dropIn';
+  if (to === 'admin') return 'cleanFocus';
+  if (to === 'onboarding-profile' || to === 'onboarding-notifications') return 'stepForward';
+  if (to === 'auth') return 'authSettle';
+  if (from === 'quick') return 'sheetDown';
+  if (from === 'profile') return 'dropOut';
+  if (to === 'insights') return 'liftFade';
+  if (to === 'library') return 'librarySlide';
+  if (to in DOCK_ORDER && from in DOCK_ORDER) {
+    return DOCK_ORDER[to] > DOCK_ORDER[from] ? 'tabNext' : 'tabPrev';
+  }
+  return 'fade';
+}
+
+function transitionConfig(kind) {
+  switch (kind) {
+    case 'sheetUp': return { duration: 250, easing: easePro };
+    case 'sheetDown': return { duration: 200, easing: easePro };
+    case 'pushRight':
+    case 'popLeft': return { duration: 230, easing: easePro };
+    case 'dropIn':
+    case 'dropOut': return { duration: 220, easing: easePro };
+    case 'cleanFocus': return { duration: 220, easing: easeFade };
+    case 'liftFade': return { duration: 240, easing: easePro };
+    case 'librarySlide': return { duration: 240, easing: easePro };
+    case 'stepForward': return { duration: 240, easing: easePro };
+    case 'authSettle': return { duration: 240, easing: easeFade };
+    case 'tabNext':
+    case 'tabPrev': return { duration: 230, easing: easePro };
+    default: return { duration: 200, easing: easeFade };
+  }
+}
+
+function motionStyle(kind, anim, scope) {
+  if (!anim) return null;
+  const clamp = { extrapolate: 'clamp' };
+  const fade = anim.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 0.88, 1], ...clamp });
+  const isHeader = scope === 'header';
+  const k = isHeader ? 0.5 : 1;
+  switch (kind) {
+    case 'sheetUp':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [22 * k, 0] }) }] };
+    case 'sheetDown':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-10 * k, 0] }) }] };
+    case 'pushRight':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [26 * k, 0] }) }] };
+    case 'popLeft':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-22 * k, 0] }) }] };
+    case 'dropIn':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-14 * k, 0] }) }] };
+    case 'dropOut':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10 * k, 0] }) }] };
+    case 'liftFade':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [16 * k, 0] }) }] };
+    case 'librarySlide':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [16 * k, 0] }) }] };
+    case 'cleanFocus':
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10 * k, 0] }) }] };
+    case 'stepForward':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [22 * k, 0] }) }] };
+    case 'tabNext':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [18 * k, 0] }) }] };
+    case 'tabPrev':
+      return { opacity: fade, transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-18 * k, 0] }) }] };
+    case 'authSettle':
+      return { opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], ...clamp }), transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10 * k, 0] }) }] };
+    default:
+      return { opacity: fade, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [6 * k, 0] }) }] };
+  }
+}
+
+function PageBody({pad,children}){
+  const {anim,kind}=React.useContext(TransitionContext);
+  return <Animated.View style={[s.pageBody,{paddingHorizontal:pad},motionStyle(kind,anim,'body')]}>{children}</Animated.View>;
+}
+
 function ScreenTransition({screenKey,children,style}){
-  const anim=React.useRef(new Animated.Value(0)).current;
+  const anim=React.useRef(new Animated.Value(1)).current;
+  const prevScreen=React.useRef(null);
+  const [kind,setKind]=useState('fade');
+  const reducedRef=React.useRef(false);
+
   React.useEffect(()=>{
+    let active=true;
+    if(USE_NATIVE){
+      AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(active)reducedRef.current=Boolean(v);}).catch(()=>{});
+    }else if(typeof window!=='undefined'&&window.matchMedia){
+      reducedRef.current=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return ()=>{active=false;};
+  },[]);
+
+  React.useLayoutEffect(()=>{
+    const from=prevScreen.current;
+    prevScreen.current=screenKey;
+    const nextKind=pickTransition(from,screenKey);
+    setKind(nextKind);
+    if(reducedRef.current||!from){
+      anim.setValue(1);
+      return;
+    }
+    const {duration,easing}=transitionConfig(nextKind);
     anim.setValue(0);
-    const task=Animated.timing(anim,{toValue:1,duration:300,easing:easeOut,useNativeDriver:USE_NATIVE});
+    const task=Animated.timing(anim,{toValue:1,duration,easing,useNativeDriver:USE_NATIVE});
     task.start();
     return ()=>task.stop();
   },[anim,screenKey]);
-  return <Animated.View style={[style,{opacity:anim.interpolate({inputRange:[0,1],outputRange:[0.35,1]}),transform:[{translateY:anim.interpolate({inputRange:[0,1],outputRange:[12,0]})}]}]}>{children}</Animated.View>;
+
+  const ctx=React.useMemo(()=>({anim,kind}),[anim,kind]);
+  return <TransitionContext.Provider value={ctx}>
+    <View style={[style,{width:'100%',flexGrow:1}]}>{children}</View>
+  </TransitionContext.Provider>;
 }
 
 const WEB_POINTER = Platform.OS === 'web' ? { cursor: 'pointer' } : null;
 
-function TapScale({children,onPress,disabled=false,scaleTo=0.95,hoverScale=1.04,hoverLift=-1.5,style,activeBounce=false,watch,...props}){
+function TapScale({children,onPress,disabled=false,scaleTo=0.95,hoverScale=1.04,hoverLift=-1.5,style,activeBounce=false,watch,hapticKind='tap',...props}){
   const scale=React.useRef(new Animated.Value(1)).current;
   const lift=React.useRef(new Animated.Value(0)).current;
   const didMount=React.useRef(false);
@@ -79,7 +207,8 @@ function TapScale({children,onPress,disabled=false,scaleTo=0.95,hoverScale=1.04,
     Animated.spring(scale,{toValue:1,speed:28,bounciness:10,useNativeDriver:USE_NATIVE}),
     Animated.spring(lift,{toValue:0,speed:28,bounciness:8,useNativeDriver:USE_NATIVE}),
   ]).start();};
-  return <Pressable {...props} disabled={disabled} onPress={onPress} onHoverIn={hoverIn} onHoverOut={hoverOut} onPressIn={pressIn} onPressOut={pressOut} style={outerLayout}>
+  const handlePress=(e)=>{if(disabled)return;if(onPress){haptic(hapticKind);onPress(e);}};
+  return <Pressable {...props} disabled={disabled} onPress={handlePress} onHoverIn={hoverIn} onHoverOut={hoverOut} onPressIn={pressIn} onPressOut={pressOut} style={outerLayout}>
     <Animated.View style={[innerStyle,{transform:[{translateY:lift},{scale}]}]}>{children}</Animated.View>
   </Pressable>;
 }
@@ -193,7 +322,7 @@ function SpinDot({color,size=12}){
   return <Animated.View style={{width:size,height:size,borderRadius:size/2,borderWidth:2.2,borderColor:color,borderTopColor:'transparent',transform:[{rotate:rot.interpolate({inputRange:[0,1],outputRange:['0deg','360deg']})}]}}/>;
 }
 
-function PressableHard({children,onPress,disabled=false,style,shadowStyle,innerStyle,depth=2,hoverDepth=1.75,accessibilityRole='button',accessibilityLabel}){
+function PressableHard({children,onPress,disabled=false,style,shadowStyle,innerStyle,depth=2,hoverDepth=1.75,accessibilityRole='button',accessibilityLabel,hapticKind='heavy'}){
   const press=React.useRef(new Animated.Value(0)).current;
   const hovering=React.useRef(false);
   const hoverIn=()=>{if(disabled)return;hovering.current=true;Animated.spring(press,{toValue:-1,speed:34,bounciness:9,useNativeDriver:USE_NATIVE}).start();};
@@ -205,7 +334,8 @@ function PressableHard({children,onPress,disabled=false,style,shadowStyle,innerS
   const sTx=press.interpolate({inputRange:[-1,0,1],outputRange:[hoverDepth*0.65,0,0]});
   const sTy=press.interpolate({inputRange:[-1,0,1],outputRange:[hoverDepth*0.65,0,0]});
   const sOp=press.interpolate({inputRange:[-1,0,1],outputRange:[1,1,0.12]});
-  return <Pressable accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={onPress} onHoverIn={hoverIn} onHoverOut={hoverOut} onPressIn={pressIn} onPressOut={pressOut} style={[style,!disabled&&WEB_POINTER,disabled&&{opacity:0.75}]}>
+  const handlePress=(e)=>{if(disabled)return;if(onPress){haptic(hapticKind);onPress(e);}};
+  return <Pressable accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={handlePress} onHoverIn={hoverIn} onHoverOut={hoverOut} onPressIn={pressIn} onPressOut={pressOut} style={[style,!disabled&&WEB_POINTER,disabled&&{opacity:0.75}]}>
     <Animated.View pointerEvents="none" style={[shadowStyle,{opacity:sOp,transform:[{translateX:sTx},{translateY:sTy}]}]}/>
     <Animated.View style={[innerStyle,{transform:[{translateX:tx},{translateY:ty}]}]}>{children}</Animated.View>
   </Pressable>;
@@ -255,8 +385,14 @@ function DockItem({id,label,active,onPress,t,mouseX,reduced,compact}){
   const sizeAnim=React.useRef(new Animated.Value(baseSize)).current;
   const iconScale=React.useRef(new Animated.Value(1)).current;
   const pressScale=React.useRef(new Animated.Value(1)).current;
+  const activeAnim=React.useRef(new Animated.Value(active?1:0)).current;
   const tipAnim=React.useRef(new Animated.Value(0)).current;
   const [hovered,setHovered]=useState(false);
+
+  React.useEffect(()=>{
+    if(reduced){activeAnim.setValue(active?1:0);return;}
+    Animated.timing(activeAnim,{toValue:active?1:0,duration:190,easing:easePro,useNativeDriver:false}).start();
+  },[active,reduced,activeAnim]);
 
   React.useEffect(()=>{
     if(Platform.OS!=='web'||reduced||mouseX===null){
@@ -279,8 +415,8 @@ function DockItem({id,label,active,onPress,t,mouseX,reduced,compact}){
     Animated.timing(tipAnim,{toValue:hovered?1:0,duration:hovered?100:80,easing:easeOut,useNativeDriver:false}).start();
   },[hovered,tipAnim]);
 
-  const pressIn=()=>{if(!reduced)Animated.spring(pressScale,{toValue:0.92,speed:50,bounciness:2,useNativeDriver:false}).start();};
-  const pressOut=()=>{if(!reduced)Animated.spring(pressScale,{toValue:1,speed:36,bounciness:6,useNativeDriver:false}).start();};
+  const pressIn=()=>{if(!reduced)Animated.timing(pressScale,{toValue:0.93,duration:90,easing:easePro,useNativeDriver:false}).start();};
+  const pressOut=()=>{if(!reduced)Animated.timing(pressScale,{toValue:1,duration:160,easing:easePro,useNativeDriver:false}).start();};
 
   const isQuick=id==='quick';
   const bg=isQuick?(active?t.mint:t.coral):(active?t.navActiveBg:t.cardAlt);
@@ -309,7 +445,7 @@ function DockItem({id,label,active,onPress,t,mouseX,reduced,compact}){
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{selected:active}}
-      onPress={onPress}
+      onPress={e=>{haptic('select');onPress?.(e);}}
       onHoverIn={()=>setHovered(true)}
       onHoverOut={()=>setHovered(false)}
       onPressIn={pressIn}
@@ -330,7 +466,7 @@ function DockItem({id,label,active,onPress,t,mouseX,reduced,compact}){
         style={[
           s.dockCircle,
           circleShadow,
-          {width:sizeAnim,height:sizeAnim,backgroundColor:bg,transform:[{scale:pressScale}]},
+          {width:sizeAnim,height:sizeAnim,backgroundColor:bg,transform:[{translateY:activeAnim.interpolate({inputRange:[0,1],outputRange:[0,-2.5]})},{scale:pressScale}]},
         ]}
       >
         <Animated.View style={{transform:[{scale:iconScale}]}}>
@@ -338,7 +474,7 @@ function DockItem({id,label,active,onPress,t,mouseX,reduced,compact}){
         </Animated.View>
       </Animated.View>
     </Pressable>
-    <View style={[s.dockActiveDot,{backgroundColor:active?t.coral:'transparent'}]}/>
+    <Animated.View style={[s.dockActiveDot,{backgroundColor:t.coral,opacity:activeAnim,transform:[{scaleX:activeAnim.interpolate({inputRange:[0,1],outputRange:[0.2,1]})},{scaleY:activeAnim.interpolate({inputRange:[0,1],outputRange:[0.4,1]})}]}]}/>
   </View>;
 }
 
@@ -430,9 +566,18 @@ const categories = ['Data wrangling','Environment','Waiting','Focus','Tools','Ot
 const minsLabel = n => n >= 60 ? `${Math.floor(n/60)}h${n%60 ? ` ${n%60}m` : ''}` : `${n} min`;
 const categoryMeta = { 'Data wrangling':{icon:'{}',bg:'#DDF6F2',color:C.mintInk}, Environment:{icon:'⌘',bg:C.mint,color:C.mintInk}, Waiting:{icon:'◷',bg:C.coralBg,color:C.blue}, Focus:{icon:'◉',bg:'#E0F7F4',color:C.mintInk}, Tools:{icon:'⚙',bg:'#F1EFEB',color:'#526477'}, Other:{icon:'↗',bg:C.coralBg,color:C.blue} };
 const categoryIcon = category => categoryMeta[category] || categoryMeta.Other;
-const expoHost = Constants.expoConfig?.hostUri ? new URL(`http://${Constants.expoConfig.hostUri}`).hostname : '';
+function getExpoHost() {
+  const hostUri = Constants.expoConfig?.hostUri;
+  if (!hostUri || typeof hostUri !== 'string') return '';
+  try {
+    return new URL(`http://${hostUri}`).hostname;
+  } catch {
+    return hostUri.split(':')[0] || '';
+  }
+}
+const expoHost = getExpoHost();
 const appHost = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.hostname : expoHost;
-const railwayApi = 'https://snag-production-2085f6e3.up.railway.app/api';
+const railwayApi = 'https://snag-production-f0b62e71.up.railway.app/api';
 const isRailwayHost = appHost.endsWith('.up.railway.app');
 const defaultApi = isRailwayHost || (Platform.OS !== 'web' && !expoHost)
   ? railwayApi
@@ -440,103 +585,174 @@ const defaultApi = isRailwayHost || (Platform.OS !== 'web' && !expoHost)
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL || defaultApi).replace(/\/$/, '');
 const readAuthToken=()=>Platform.OS==='web'?AsyncStorage.getItem('snag-token'):SecureStore.getItemAsync('snag-token');
 const writeAuthToken=value=>Platform.OS==='web'?AsyncStorage.setItem('snag-token',value):SecureStore.setItemAsync('snag-token',value);
-const removeAuthToken=()=>Platform.OS==='web'?AsyncStorage.removeItem('snag-token'):SecureStore.deleteItemAsync('snag-token');
-async function apiRequest(path,{method='GET',token,body}={}){
+const removeAuthToken=()=>(Platform.OS==='web'?AsyncStorage.removeItem('snag-token'):SecureStore.deleteItemAsync('snag-token')).catch(()=>{});
+async function apiRequest(path,{method='GET',token,body,timeout=12000}={}){
+  const controller=typeof AbortController!=='undefined'?new AbortController():null;
+  const timer=controller?setTimeout(()=>controller.abort(),timeout):null;
   let response;
-  try { response=await fetch(`${API_BASE}${path}`,{method,headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})}); }
-  catch { throw new Error(`Can’t reach SNAG’s server at ${API_BASE}. Please check your connection and try again.`); }
+  try {
+    response=await fetch(`${API_BASE}${path}`,{
+      method,
+      headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},
+      ...(body?{body:JSON.stringify(body)}:{}),
+      ...(controller?{signal:controller.signal}:{}),
+    });
+  } catch (error) {
+    const isTimeout=error?.name==='AbortError';
+    const message=isTimeout
+      ? 'SNAG’s server is taking too long to respond. Please try again.'
+      : `Can’t reach SNAG’s server at ${API_BASE}. Please check your connection and try again.`;
+    throw Object.assign(new Error(message),{isTimeout,isNetwork:!isTimeout});
+  } finally {
+    if(timer)clearTimeout(timer);
+  }
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(data.error||'Something went wrong. Please try again.');
+  if(!response.ok){
+    throw Object.assign(new Error(data.error||'Something went wrong. Please try again.'),{status:response.status});
+  }
   return data;
 }
 
 function SnagSplash({bg,ready,onDone}){
-  const { width, height } = useWindowDimensions();
-  const bgAnim=React.useRef(new Animated.Value(0)).current;
   const join=React.useRef(new Animated.Value(0)).current;
-  const scale=React.useRef(new Animated.Value(1)).current;
   const fade=React.useRef(new Animated.Value(1)).current;
-  const exitZoom=React.useRef(new Animated.Value(1)).current;
-  const [animFinished,setAnimFinished]=useState(false);
-  const fading=React.useRef(false);
+  const stage=React.useRef(new Animated.Value(0)).current;
+  const doneRef=React.useRef(false);
+  const [laidOut,setLaidOut]=useState(false);
+  const [reducedMotion,setReducedMotion]=useState(null);
+  const [finished,setFinished]=useState(false);
   const useNative=Platform.OS!=='web';
-  const offX=Math.max(width*0.58,240);
-  const offY=Math.max(height*0.48,300);
+  const finish=React.useCallback(()=>{
+    if(doneRef.current)return;
+    doneRef.current=true;
+    onDone();
+  },[onDone]);
+
+  // Fallback in case onLayout is delayed on certain Android OEMs.
+  React.useEffect(()=>{
+    const timer=setTimeout(()=>setLaidOut(true),800);
+    return ()=>clearTimeout(timer);
+  },[]);
+
+  // Start the animation only after the React splash has replaced the system splash.
+  React.useEffect(()=>{
+    if(!laidOut)return;
+    let active=true;
+    const motion=useNative
+      ? Promise.race([
+          AccessibilityInfo.isReduceMotionEnabled().catch(()=>false),
+          new Promise(resolve=>setTimeout(()=>resolve(false),300)),
+        ])
+      : Promise.resolve(typeof window!=='undefined'&&window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const hideNative=useNative
+      ? Promise.race([
+          SplashScreen.hideAsync().catch(()=>{}),
+          new Promise(resolve=>setTimeout(resolve,500)),
+        ])
+      : Promise.resolve();
+    Promise.all([motion,hideNative])
+      .then(([reduced])=>{if(active)setReducedMotion(Boolean(reduced));});
+    return ()=>{active=false;};
+  },[laidOut,useNative]);
 
   React.useEffect(()=>{
+    if(reducedMotion===null)return;
+    if(reducedMotion){
+      join.setValue(1);stage.setValue(1);setFinished(true);
+      return;
+    }
+    let settled=false;
+    const markFinished=()=>{if(!settled){settled=true;setFinished(true);}};
     const animation=Animated.parallel([
-      Animated.timing(bgAnim,{toValue:1,duration:920,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
-      Animated.sequence([
-        Animated.delay(80),
-        Animated.timing(join,{toValue:1,duration:700,easing:Easing.bezier(0.22,1,0.36,1),useNativeDriver:useNative}),
-        Animated.timing(scale,{toValue:1.09,duration:130,easing:Easing.out(Easing.quad),useNativeDriver:useNative}),
-        Animated.timing(scale,{toValue:1,duration:180,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
-        Animated.delay(140),
-      ]),
+      Animated.timing(stage,{toValue:1,duration:850,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
+      Animated.timing(join,{toValue:1,duration:680,easing:Easing.bezier(0.22,0.8,0.25,1),useNativeDriver:useNative}),
     ]);
-    animation.start(({finished})=>{if(finished)setAnimFinished(true);});
-    return ()=>animation.stop();
-  },[bgAnim,join,scale,useNative]);
+    const fallback=setTimeout(markFinished,1200);
+    animation.start(()=>markFinished());
+    return ()=>{settled=true;clearTimeout(fallback);animation.stop();};
+  },[reducedMotion,join,stage,useNative]);
 
   React.useEffect(()=>{
-    if(!animFinished||!ready||fading.current)return;
-    fading.current=true;
-    Animated.parallel([
-      Animated.timing(fade,{toValue:0,duration:380,easing:Easing.inOut(Easing.cubic),useNativeDriver:useNative}),
-      Animated.timing(exitZoom,{toValue:1.06,duration:380,easing:Easing.out(Easing.cubic),useNativeDriver:useNative}),
-    ]).start(()=>onDone());
-  },[animFinished,ready,fade,exitZoom,onDone,useNative]);
+    if(!finished||!ready)return;
+    if(reducedMotion){finish();return;}
+    const fallback=setTimeout(finish,450);
+    const exit=Animated.timing(fade,{toValue:0,duration:300,easing:Easing.inOut(Easing.cubic),useNativeDriver:useNative});
+    exit.start(()=>{clearTimeout(fallback);finish();});
+    return ()=>{clearTimeout(fallback);exit.stop();};
+  },[finished,ready,reducedMotion,fade,finish,useNative]);
 
-  const bgStyle={
-    opacity:bgAnim.interpolate({inputRange:[0,1],outputRange:[0.22,1]}),
+  const upper={
+    opacity:join.interpolate({inputRange:[0,0.35,1],outputRange:[0,1,1]}),
     transform:[
-      {scale:bgAnim.interpolate({inputRange:[0,1],outputRange:[1.16,1.02]})},
-      {translateY:bgAnim.interpolate({inputRange:[0,1],outputRange:[10,0]})},
+      {translateX:join.interpolate({inputRange:[0,1],outputRange:[-14,0]})},
+      {translateY:join.interpolate({inputRange:[0,1],outputRange:[-9,0]})},
     ],
   };
-  const topStyle={
-    opacity:join.interpolate({inputRange:[0,0.2,1],outputRange:[0,1,1]}),
+  const lower={
+    opacity:join.interpolate({inputRange:[0,0.35,1],outputRange:[0,1,1]}),
     transform:[
-      {translateX:join.interpolate({inputRange:[0,1],outputRange:[-offX,0]})},
-      {translateY:join.interpolate({inputRange:[0,1],outputRange:[-offY,0]})},
+      {translateX:join.interpolate({inputRange:[0,1],outputRange:[14,0]})},
+      {translateY:join.interpolate({inputRange:[0,1],outputRange:[9,0]})},
     ],
   };
-  const bottomStyle={
-    opacity:join.interpolate({inputRange:[0,0.2,1],outputRange:[0,1,1]}),
-    transform:[
-      {translateX:join.interpolate({inputRange:[0,1],outputRange:[offX,0]})},
-      {translateY:join.interpolate({inputRange:[0,1],outputRange:[offY,0]})},
-    ],
+  const wordmark={
+    opacity:join.interpolate({inputRange:[0,0.5,1],outputRange:[0,0,1]}),
+    transform:[{translateY:join.interpolate({inputRange:[0,1],outputRange:[5,0]})}],
   };
-
-  return <Animated.View pointerEvents="none" accessibilityLabel="Loading SNAG" style={[s.splashOverlay,{backgroundColor:bg||'#0D1522',opacity:fade}]}>
-    <Animated.View style={[s.splashBg,bgStyle]}>
-      <StageDotGridBg isDark={true} nativeGrid/>
+  const markScale=join.interpolate({inputRange:[0,0.75,1],outputRange:[0.96,1.025,1]});
+  const mark=(index)=>{
+    const gradId=`splashCoral-${index}`;
+    return (
+      <Svg width="100%" height="100%" viewBox="95.5 120 80 80">
+        <Defs><LinearGradient id={gradId} x1="0%" y1="0%" x2="80%" y2="100%">
+          <Stop offset="0" stopColor="#FF929C"/>
+          <Stop offset="0.52" stopColor="#FF6978"/>
+          <Stop offset="1" stopColor="#E95169"/>
+        </LinearGradient></Defs>
+        <Path d={snagLockupPaths[index]} fill={`url(#${gradId})`}/>
+      </Svg>
+    );
+  };
+  return <Animated.View onLayout={()=>setLaidOut(true)}
+    pointerEvents={finished&&ready?'none':'auto'}
+    accessibilityLabel="Loading SNAG" style={[s.splashOverlay,{backgroundColor:bg||'#17243A',opacity:fade}]}>
+    <Animated.View style={[s.splashBg,{
+      opacity:stage.interpolate({inputRange:[0,1],outputRange:[0.45,1]}),
+      transform:[{scale:stage.interpolate({inputRange:[0,1],outputRange:[1.035,1]})}],
+    }]}>
+      <Image source={require('./assets/brand/snag-splash-stage.png')} resizeMode="cover" fadeDuration={0}
+        style={{width:'100%',height:'100%'}}/>
     </Animated.View>
-
-    <Animated.View style={[s.splashMarkWrap,{transform:[{scale:Animated.multiply(scale,exitZoom)}]}]}>
-      <Animated.View style={[StyleSheet.absoluteFill,topStyle]}>
-        <Svg width="100%" height="100%" viewBox="95.5 120 80 80">
-          <Path d={snagLockupPaths[0]} fill={C.coral}/>
+    <View style={s.splashMarkWrap}>
+      <View style={s.splashMarkIcon}>
+        <Animated.View style={[StyleSheet.absoluteFill,{transform:[{scale:markScale}]}]}>
+          <Animated.View style={[StyleSheet.absoluteFill,upper]}>{mark(0)}</Animated.View>
+          <Animated.View style={[StyleSheet.absoluteFill,lower]}>{mark(1)}</Animated.View>
+        </Animated.View>
+      </View>
+      <Animated.View style={[s.splashWordmark,wordmark]}>
+        <Svg width="100%" height="100%" viewBox="196 124 208 70">
+          <Path d={snagLockupPaths[2]} fill="#FFFCF9"/>
         </Svg>
       </Animated.View>
-      <Animated.View style={[StyleSheet.absoluteFill,bottomStyle]}>
-        <Svg width="100%" height="100%" viewBox="95.5 120 80 80">
-          <Path d={snagLockupPaths[1]} fill={C.coral}/>
-        </Svg>
-      </Animated.View>
-    </Animated.View>
+      {finished&&!ready&&<View style={s.splashWaiting}>
+        <ActivityIndicator color="#B1EDE8" size="small"/>
+        <Text numberOfLines={1} style={{color:'#B8C5D6',fontFamily:'SmoochSans_600SemiBold',fontSize:17}}>Getting things ready</Text>
+      </View>}
+    </View>
   </Animated.View>;
 }
 
 export default function App() {
-  const [fontsLoaded, fontError] = useFonts({ SmoochSans_400Regular, SmoochSans_500Medium, SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black });
+  const [fontsLoaded, fontError] = useFonts({ SmoochSans_600SemiBold, SmoochSans_700Bold, SmoochSans_800ExtraBold, SmoochSans_900Black });
   const ready = fontsLoaded || Boolean(fontError);
-  const handleLayout = React.useCallback(() => {
-    if (ready && USE_NATIVE) SplashScreen.hideAsync().catch(() => {});
+  React.useEffect(() => {
+    if (!USE_NATIVE || ready) return;
+    const timer = setTimeout(() => { SplashScreen.hideAsync().catch(() => {}); }, 4000);
+    return () => clearTimeout(timer);
   }, [ready]);
-  if (!ready) return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}}><StageDotGridBg isDark={true} nativeGrid/></View></SafeAreaProvider>;
-  return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}} onLayout={handleLayout}><SNAG /></View></SafeAreaProvider>;
+  if (!ready) return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}}/></SafeAreaProvider>;
+  return <SafeAreaProvider><View style={{flex:1,backgroundColor:C.ink}}><SNAG /></View></SafeAreaProvider>;
 }
 function SNAG() {
   const insets = useSafeAreaInsets();
@@ -578,7 +794,43 @@ function SNAG() {
   React.useEffect(()=>{AsyncStorage.getItem('snag-fixes').then(value=>{if(value)setFixes(JSON.parse(value));}).catch(()=>{});},[]);
   React.useEffect(()=>{AsyncStorage.setItem('snag-fixes',JSON.stringify(fixes)).catch(()=>{});},[fixes]);
   const nextScreenFor = user => !user?.profileCompleted ? 'onboarding-profile' : (user?.notificationsEnabled === null ? 'onboarding-notifications' : 'home');
-  React.useEffect(()=>{let active=true;readAuthToken().then(async token=>{if(!token)return;const me=await apiRequest('/auth/me',{token});const result=await apiRequest('/snags',{token});if(active){setAuthToken(token);setAuthUser(me.user);setSnags(result.snags);if(typeof me.user.notificationsEnabled==='boolean')setReminders(me.user.notificationsEnabled);setIntroForm({name:me.user.profileCompleted?me.user.name:'',age:me.user.age?String(me.user.age):''});setScreen(nextScreenFor(me.user));}}).catch(async()=>{await removeAuthToken();}).finally(()=>{if(active)setAuthLoading(false);});return()=>{active=false;};},[]);
+  const startupNoticeRef = React.useRef('');
+  React.useEffect(()=>{
+    let active=true;
+    readAuthToken()
+      .then(async token=>{
+        if(!token)return;
+        const [meResult,snagsResult]=await Promise.allSettled([
+          apiRequest('/auth/me',{token,timeout:8000}),
+          apiRequest('/snags',{token,timeout:8000}),
+        ]);
+        if(meResult.status==='rejected'){
+          const error=meResult.reason;
+          if(error?.status===401||error?.status===403){
+            await removeAuthToken();
+          }else{
+            startupNoticeRef.current=error?.message||'Couldn’t reach SNAG’s server. Please try again.';
+          }
+          return;
+        }
+        const me=meResult.value;
+        if(active){
+          setAuthToken(token);
+          setAuthUser(me.user);
+          if(snagsResult.status==='fulfilled'){
+            setSnags(snagsResult.value.snags);
+          }else{
+            startupNoticeRef.current='Signed in, but couldn’t refresh your snags right now.';
+          }
+          if(typeof me.user.notificationsEnabled==='boolean')setReminders(me.user.notificationsEnabled);
+          setIntroForm({name:me.user.profileCompleted?me.user.name:'',age:me.user.age?String(me.user.age):''});
+          setScreen(nextScreenFor(me.user));
+        }
+      })
+      .catch(async()=>{await removeAuthToken();})
+      .finally(()=>{if(active)setAuthLoading(false);});
+    return()=>{active=false;};
+  },[]);
   React.useEffect(()=>{if(screen!=='admin'||!authToken)return;let active=true;setAdminBusy(true);setAdminError('');apiRequest('/admin/summary',{token:authToken}).then(data=>{if(active)setAdminData(data);}).catch(error=>{if(active)setAdminError(error.message);}).finally(()=>{if(active)setAdminBusy(false);});return()=>{active=false;};},[screen,authToken,adminReload]);
   const [form,setForm] = useState({task:'',blocker:'',minutes:15,category:'Data wrangling',project:''});
   const [editing,setEditing] = useState(null);
@@ -590,11 +842,18 @@ function SNAG() {
   const bodyPad = width < 360 ? 16 : 20;
   const scrollRef = React.useRef(null);
   React.useEffect(()=>{scrollRef.current?.scrollTo({y:0,animated:false});},[screen]);
-  const notify = message => {
+  const notify = (message, duration = 2200) => {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(()=>setToast(''),2200);
+    toastTimer.current = setTimeout(()=>setToast(''),duration);
   };
+  React.useEffect(()=>{
+    if(splashDone&&startupNoticeRef.current){
+      const msg=startupNoticeRef.current;
+      startupNoticeRef.current='';
+      notify(msg,4000);
+    }
+  },[splashDone]);
   React.useEffect(()=>()=>{if(toastTimer.current)clearTimeout(toastTimer.current);},[]);
   const go = target => { setScreen(target); if(target!=='detail')setSelected(null); if(target==='quick'&&!editing) setForm({task:'',blocker:'',minutes:15,category:'Data wrangling',project:''}); };
   const openEdit = item => { setEditing(item.id); setForm({task:item.task,blocker:item.blocker,minutes:item.minutes,category:item.category,project:item.project||''}); setScreen('quick'); };
@@ -710,16 +969,15 @@ function SNAG() {
   const nav = [['home','Home'],['history','History'],['quick','Quick snag'],['insights','Insights'],['library','Fix library']];
   const hasNav = Boolean(authUser && !isOnboarding);
   const navBottomPad = Math.max(insets.bottom, 10);
-  return <ThemeContext.Provider value={themeCtx}><SafeAreaView style={[s.safe,{backgroundColor:!splashDone?t.stage:isFlowScreen?t.paper:t.stage}]} edges={isFlowScreen?['top','left','right','bottom']:['top','left','right']}><StatusBar barStyle={splashDone&&isFlowScreen&&!t.isDark?'dark-content':'light-content'} backgroundColor={!splashDone?t.stage:isFlowScreen?t.paper:t.stage}/>
+  return <ThemeContext.Provider value={themeCtx}><View style={[s.root,{backgroundColor:!splashDone?C.ink:isFlowScreen?t.paper:t.stage}]}><SafeAreaView style={[s.safe,{backgroundColor:!splashDone?C.ink:isFlowScreen?t.paper:t.stage}]} edges={isFlowScreen?['top','left','right','bottom']:['top','left','right']}><StatusBar barStyle={!splashDone?'light-content':(isFlowScreen&&!t.isDark?'dark-content':'light-content')} backgroundColor={!splashDone?C.ink:isFlowScreen?t.paper:t.stage}/>
     <View style={[s.app,{maxWidth,paddingHorizontal:0,backgroundColor:t.paper},isFlowScreen&&{backgroundColor:t.paper}]}>
-      <KeyboardAvoidingView style={s.flex} behavior={Platform.OS==='ios'?'padding':undefined} keyboardVerticalOffset={8}>
+      <KeyboardAvoidingView style={[s.flex,{overflow:'hidden'}]} behavior={Platform.OS==='ios'?'padding':undefined} keyboardVerticalOffset={8}>
         <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={[s.scroll,{paddingBottom:isFlowScreen?0:(hasNav?24:24),backgroundColor:t.paper},isFlowScreen&&{flexGrow:1}]}><ScreenTransition screenKey={screen} style={isFlowScreen?{flexGrow:1}:undefined}>{content()}</ScreenTransition></ScrollView>
       </KeyboardAvoidingView>
       {hasNav&&<FloatingDock items={nav} activeScreen={screen} onNavigate={go} t={t} bottomPad={navBottomPad} compact={width<380}/>}
       <AnimatedToast message={toast} bottom={(hasNav?86:24)+navBottomPad} t={t}/>
     </View>
-    {!splashDone&&<SnagSplash bg={t.stage} ready={!authLoading} onDone={handleSplashDone}/>}
-  </SafeAreaView></ThemeContext.Provider>;
+  </SafeAreaView>{!splashDone&&<SnagSplash bg={C.ink} ready={!authLoading} onDone={handleSplashDone}/>}</View></ThemeContext.Provider>;
 }
 function Txt({children,style,...props}){const {t}=useTheme();const weight=Number(StyleSheet.flatten(style)?.fontWeight||600);const fontFamily=weight>=850?'SmoochSans_900Black':weight>=750?'SmoochSans_800ExtraBold':weight>=650?'SmoochSans_700Bold':'SmoochSans_600SemiBold';return <Text {...props} style={[s.text,{color:t.ink},style,{fontFamily,fontWeight:'normal'}]}>{children}</Text>}
 function HardCard({children,bg,shadow=4,shadowColor,shadowBorder=null,borderColor,radius=20,border=2,style,outerStyle,overflow='visible',hoverable=false}){
@@ -902,6 +1160,7 @@ function StageDotGridBg({isDark,pointerRef,nativeGrid=false}){
 
 function PageStage({chrome,eyebrow,title,accent,subtitle,backLabel,onBack,extra,compact}){
   const {t}=useTheme();
+  const {anim,kind}=React.useContext(TransitionContext);
   const initial=(chrome?.user?.name||'S').slice(0,1).toUpperCase();
   const pointerRef=React.useRef({x:0,y:0,active:false});
   const stageRef=React.useRef(null);
@@ -926,13 +1185,15 @@ function PageStage({chrome,eyebrow,title,accent,subtitle,backLabel,onBack,extra,
           <Txt style={[s.avatarText,{color:t.mintText}]}>{initial}</Txt>
         </PressableHard>}
       </View>
-      {backLabel&&<TapScale onPress={onBack} accessibilityRole="button" scaleTo={0.94} style={s.stageBack}><Txt style={[s.stageBackText,{color:t.mint}]}>‹  {backLabel}</Txt></TapScale>}
-      {extra}
-      {!extra&&<View style={s.stageCopy}>
-        {!!eyebrow&&<Txt style={[s.heroKicker,{color:t.stageKicker}]}>{eyebrow}</Txt>}
-        <Txt style={[s.stageTitle,{color:t.stageText}]}>{title}{accent?<><Txt style={[s.stageTitle,{color:t.stageText}]}> </Txt><Txt style={[s.stageTitle,{color:t.mint}]}>{accent}</Txt></>:null}<Txt style={[s.stageTitle,{color:t.coral}]}>.</Txt></Txt>
-        {!!subtitle&&<Txt style={[s.stageSub,{color:t.stageSub}]}>{subtitle}</Txt>}
-      </View>}
+      <Animated.View style={motionStyle(kind,anim,'header')}>
+        {backLabel&&<TapScale onPress={onBack} accessibilityRole="button" scaleTo={0.94} style={s.stageBack}><Txt style={[s.stageBackText,{color:t.mint}]}>‹  {backLabel}</Txt></TapScale>}
+        {extra}
+        {!extra&&<View style={s.stageCopy}>
+          {!!eyebrow&&<Txt style={[s.heroKicker,{color:t.stageKicker}]}>{eyebrow}</Txt>}
+          <Txt style={[s.stageTitle,{color:t.stageText}]}>{title}{accent?<><Txt style={[s.stageTitle,{color:t.stageText}]}> </Txt><Txt style={[s.stageTitle,{color:t.mint}]}>{accent}</Txt></>:null}<Txt style={[s.stageTitle,{color:t.coral}]}>.</Txt></Txt>
+          {!!subtitle&&<Txt style={[s.stageSub,{color:t.stageSub}]}>{subtitle}</Txt>}
+        </View>}
+      </Animated.View>
     </View>
   </View>;
 }
@@ -965,7 +1226,7 @@ function Home({snags,go,open,user,chrome}){
       : 'Whenever something trips you up, drop a quick note here.';
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow="This week" title={`${greeting},`} accent={first} subtitle="Let’s untangle what slows you down."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={16} style={s.stageOverlap}>
         <HardCard hoverable bg={t.card} borderColor={t.cardBorder} shadow={5} shadowColor={t.shadow} radius={22} border={2} style={s.heroSummary}>
           <View style={s.heroMetricsRow}>
@@ -1000,7 +1261,7 @@ function Home({snags,go,open,user,chrome}){
 
       <Reveal delay={160} y={14}>
         <View style={s.miniBentoRow}>
-          <Pressable onPress={()=>go('insights')} accessibilityRole="button" style={[{flex:1,minWidth:0},WEB_POINTER]}>
+          <Pressable onPress={()=>{haptic('tap');go('insights');}} accessibilityRole="button" style={[{flex:1,minWidth:0},WEB_POINTER]}>
             <HardCard hoverable shadow={3} radius={16} border={1.75} outerStyle={{flex:1}} style={s.miniBentoCard}>
               <Txt style={[s.miniBentoLabel,{color:t.muted}]}>Biggest culprit</Txt>
               <View>
@@ -1009,7 +1270,7 @@ function Home({snags,go,open,user,chrome}){
               </View>
             </HardCard>
           </Pressable>
-          <Pressable onPress={()=>go('insights')} accessibilityRole="button" style={[{flex:1,minWidth:0},WEB_POINTER]}>
+          <Pressable onPress={()=>{haptic('tap');go('insights');}} accessibilityRole="button" style={[{flex:1,minWidth:0},WEB_POINTER]}>
             <HardCard hoverable shadow={3} radius={16} border={1.75} outerStyle={{flex:1}} style={s.miniBentoCard}>
               <Txt style={[s.miniBentoLabel,{color:t.muted}]}>Usual pause</Txt>
               <View>
@@ -1027,7 +1288,7 @@ function Home({snags,go,open,user,chrome}){
           ? <View style={s.stack}>{snags.slice(0,3).map((item,idx)=><Reveal key={item.id} delay={250+idx*50} y={10}><SnagRow item={item} onPress={()=>{open(item);go('detail')}} /></Reveal>)}</View>
           : <Empty title="Nothing logged yet" text="Whenever something slows you down, note it here in a few seconds."/>}
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
 function SparkBadge({t}){
@@ -1035,31 +1296,88 @@ function SparkBadge({t}){
 }
 function CategoryMark({category}){const {t}=useTheme();const meta=categoryIcon(category);return <View style={[s.blockIcon,{backgroundColor:t.isDark?t.cardAlt:meta.bg,borderColor:t.cardBorder}]}><Txt style={[s.blockIconText,{color:t.isDark?t.mint:meta.color}]}>{meta.icon}</Txt></View>}
 function SnagRow({item,onPress}){const {t}=useTheme();return <PressableHard accessibilityRole="button" accessibilityLabel={`Open snag ${item.task}, ${item.category}, ${minsLabel(item.minutes)} lost`} onPress={onPress} style={s.snagOuter} shadowStyle={[s.snagShadow,{backgroundColor:t.shadow}]} innerStyle={[s.snagRow,{backgroundColor:t.card,borderColor:t.cardBorder}]} depth={2}><CategoryMark category={item.category}/><View style={{flex:1,minWidth:0}}><Txt numberOfLines={1} style={[s.cardTitle,{color:t.ink}]}>{item.task}</Txt><Txt style={[s.meta,{color:t.muted}]}>{item.category} · {item.date}</Txt></View><Txt style={[s.lost,{color:t.ink,backgroundColor:t.badgeBg,borderColor:t.cardBorder}]}>{minsLabel(item.minutes)}</Txt></PressableHard>}
+function InputGlyph({kind,color,size=17}){
+  if(kind==='task') return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z" stroke={color} strokeWidth="2.1" strokeLinejoin="round"/>
+    <Path d="M13.5 6.5l4 4" stroke={color} strokeWidth="2.1" strokeLinecap="round"/>
+  </Svg>;
+  if(kind==='blocker') return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M13 2.5L4.5 13H11l-1 8.5L19.5 10.5H13V2.5Z" stroke={color} strokeWidth="2.1" strokeLinejoin="round"/>
+  </Svg>;
+  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M3.5 12V4.5A1 1 0 0 1 4.5 3.5H12l8.5 8.5-8.5 8.5L3.5 12Z" stroke={color} strokeWidth="2.1" strokeLinejoin="round"/>
+    <Circle cx="8.2" cy="8.2" r="1.4" fill={color}/>
+  </Svg>;
+}
+
+function SnagInput({icon,focused,multiline=false,value,onChangeText,onFocus,onBlur,placeholder,accessibilityLabel,maxLength,returnKeyType}){
+  const {t}=useTheme();
+  const focusAnim=React.useRef(new Animated.Value(focused?1:0)).current;
+  React.useEffect(()=>{
+    Animated.timing(focusAnim,{toValue:focused?1:0,duration:160,easing:easeOut,useNativeDriver:USE_NATIVE}).start();
+  },[focused,focusAnim]);
+  const webReset=Platform.OS==='web'?{outlineStyle:'none'}:null;
+  const hasText=Boolean(value&&value.length);
+  const stroke=focused?t.inputFocus:(hasText?(t.isDark?'#4E6E96':'#95A0A9'):t.inputBorder);
+  const railBg=focused?t.coral:(hasText?(t.isDark?'#1F3552':t.mint):t.inputIconBg);
+  const railIcon=focused?t.coralText:(hasText?(t.isDark?t.mint:t.mintText):t.muted);
+  const lift=focusAnim.interpolate({inputRange:[0,1],outputRange:[0,-1.5]});
+  const shadowOpacity=focusAnim.interpolate({inputRange:[0,1],outputRange:[0,1]});
+  const shadowColor=t.isDark?t.mint:t.ink;
+  return <View style={s.snagInputOuter}>
+    <Animated.View pointerEvents="none" style={[s.snagInputShadow,{backgroundColor:shadowColor,opacity:shadowOpacity}]}/>
+    <Animated.View style={[s.snagInputBox,{backgroundColor:focused?t.card:(hasText?t.card:t.cardAlt),borderColor:stroke,transform:[{translateX:lift},{translateY:lift}]}]}>
+      <View style={[s.snagInputRail,multiline&&s.snagInputRailTop,{backgroundColor:railBg,borderRightColor:stroke}]}>
+        <InputGlyph kind={icon} color={railIcon} size={17}/>
+      </View>
+      <TextInput
+        accessibilityLabel={accessibilityLabel}
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        placeholder={placeholder}
+        placeholderTextColor={t.placeholder}
+        maxLength={maxLength}
+        returnKeyType={returnKeyType}
+        multiline={multiline}
+        textAlignVertical={multiline?'top':'center'}
+        style={[s.snagInputField,{color:t.ink},multiline&&s.snagInputMultiline,webReset]}
+      />
+    </Animated.View>
+  </View>;
+}
+
 function Quick({form,setForm,save,editing,chrome}){
   const {t}=useTheme();
   const patch=(key,value)=>setForm(x=>({...x,[key]:value}));
   const [focused,setFocused]=useState('');
-  const webReset=Platform.OS==='web'?{outlineStyle:'none'}:null;
-  const inp=key=>[s.input,{backgroundColor:t.inputBg,borderColor:focused===key?t.inputFocus:t.inputBorder,color:t.ink},focused===key&&{backgroundColor:t.card},webReset];
+  const showCount=(key,max)=>focused===key||form[key].length>0?`${form[key].length}/${max}`:undefined;
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow={editing?'Update your note':'Take a breath, jot it down'} title={editing?'Edit':'What got in'} accent={editing?'note':'the way'} subtitle="Keep it short — future you will thank you."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={18}>
       <HardCard shadow={5} radius={22} overflow="hidden" outerStyle={s.stageOverlap} style={s.formCard}>
-        <Field label="What were you trying to do?"><TextInput accessibilityLabel="What were you trying to do?" value={form.task} onChangeText={v=>patch('task',v)} onFocus={()=>setFocused('task')} onBlur={()=>setFocused('')} placeholder="e.g. Clean up duplicate rows in Pandas" placeholderTextColor={t.placeholder} style={inp('task')} maxLength={120} returnKeyType="next" /></Field>
-        <Field label="What got in the way?"><TextInput accessibilityLabel="What got in the way?" value={form.blocker} onChangeText={v=>patch('blocker',v)} onFocus={()=>setFocused('blocker')} onBlur={()=>setFocused('')} placeholder="e.g. The merge keys were unclear" placeholderTextColor={t.placeholder} style={[inp('blocker'),s.multiline]} multiline maxLength={180} textAlignVertical="top" /></Field>
+        <Field label="What were you trying to do?" count={showCount('task',120)}>
+          <SnagInput icon="task" focused={focused==='task'} accessibilityLabel="What were you trying to do?" value={form.task} onChangeText={v=>patch('task',v)} onFocus={()=>setFocused('task')} onBlur={()=>setFocused('')} placeholder="e.g. Clean up duplicate rows in Pandas" maxLength={120} returnKeyType="next" />
+        </Field>
+        <Field label="What got in the way?" count={showCount('blocker',180)}>
+          <SnagInput icon="blocker" focused={focused==='blocker'} multiline accessibilityLabel="What got in the way?" value={form.blocker} onChangeText={v=>patch('blocker',v)} onFocus={()=>setFocused('blocker')} onBlur={()=>setFocused('')} placeholder="e.g. The merge keys were unclear" maxLength={180} />
+        </Field>
         <Field label="About how long did it take?"><View style={s.timeOptions}>{[5,15,30,60].map(n=>{const sel=form.minutes===n;return <TapScale key={n} accessibilityRole="radio" accessibilityState={{selected:sel}} onPress={()=>patch('minutes',n)} activeBounce={sel} watch={sel} scaleTo={0.92} style={[s.timeOption,{backgroundColor:sel?t.mint:t.chipBg,borderColor:sel?(t.isDark?t.mint:C.ink):t.chipBorder}]}><Txt style={[s.timeText,{color:sel?t.mintText:t.chipText},sel&&{fontWeight:'900'}]}>{n===60?'1 hour':`${n} min`}</Txt></TapScale>;})}</View></Field>
         <Field label="What kind of snag was it?"><View style={s.chipWrap}>{categories.map(c=>{const sel=form.category===c;return <TapScale key={c} accessibilityRole="button" accessibilityState={{selected:sel}} onPress={()=>patch('category',c)} activeBounce={sel} watch={sel} scaleTo={0.93} style={[s.categoryChip,{backgroundColor:sel?t.mint:t.chipBg,borderColor:sel?(t.isDark?t.mint:C.ink):t.chipBorder}]}><Txt style={[s.categoryText,{color:sel?t.mintText:t.chipText},sel&&{fontWeight:'900'}]}>{c}</Txt></TapScale>;})}</View></Field>
-        <Field label="What project was this for?" hint="optional"><TextInput accessibilityLabel="What project was this for, optional" value={form.project} onChangeText={v=>patch('project',v)} onFocus={()=>setFocused('project')} onBlur={()=>setFocused('')} placeholder="e.g. Retention analysis" placeholderTextColor={t.placeholder} style={inp('project')} maxLength={80} /></Field>
+        <Field label="What project was this for?" hint="optional" count={showCount('project',80)}>
+          <SnagInput icon="project" focused={focused==='project'} accessibilityLabel="What project was this for, optional" value={form.project} onChangeText={v=>patch('project',v)} onFocus={()=>setFocused('project')} onBlur={()=>setFocused('')} placeholder="e.g. Retention analysis" maxLength={80} />
+        </Field>
         <TicketTear inset={18}/>
         <Primary onPress={save} arrow>{editing?'Save changes':'Save this snag'}</Primary>
         <Txt style={[s.formFoot,{color:t.muted}]}>Just the first two are enough — keep it simple.</Txt>
       </HardCard>
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
-function Field({label,hint,children}){const {t}=useTheme();return <View style={s.field}><Txt style={[s.label,{color:t.ink}]}>{label}{hint&&<Txt style={[s.hint,{color:t.muted}]}>  {hint}</Txt>}</Txt>{children}</View>}
+function Field({label,hint,count,children}){const {t}=useTheme();return <View style={s.field}><View style={s.labelRow}><Txt style={[s.label,{color:t.ink,marginBottom:0}]}>{label}{hint&&<Txt style={[s.hint,{color:t.muted}]}>  {hint}</Txt>}</Txt>{!!count&&<Txt style={[s.fieldCount,{color:t.muted}]}>{count}</Txt>}</View>{children}</View>}
 function History({snags,go,filter,setFilter,query,setQuery,open,chrome}){
   const {t}=useTheme();
   const cats=['All',...categories];
@@ -1067,7 +1385,7 @@ function History({snags,go,filter,setFilter,query,setQuery,open,chrome}){
   const data=useMemo(()=>snags.filter(x=>(filter==='All'||x.category===filter)&&`${x.task} ${x.blocker} ${x.project||''} ${x.category}`.toLowerCase().includes(query.toLowerCase())),[snags,filter,query]);
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow="Looking back" title="Snag" accent="history" subtitle="Everything you paused for and moved past."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={16}>
         <HardCard shadow={4} radius={16} border={2} outerStyle={s.stageOverlap} style={s.searchCard}>
           <View style={[s.searchIcon,{backgroundColor:t.inputIconBg,borderRightColor:t.inputIconBorder}]}><Txt style={{fontSize:18,fontWeight:'800',color:t.ink}}>⌕</Txt></View>
@@ -1078,14 +1396,14 @@ function History({snags,go,filter,setFilter,query,setQuery,open,chrome}){
       <Section title={`Notes · ${data.length}`}/>
       <View style={s.stack}>{data.map((x,idx)=><Reveal key={`${filter}-${x.id}`} delay={Math.min(idx*45,280)} y={12}><SnagRow item={x} onPress={()=>{open(x);go('detail')}}/></Reveal>)}</View>
       {!data.length&&<Reveal delay={60} y={10}><Empty title="Nothing matched that" text="Try a different word or category."/></Reveal>}
-    </View>
+    </PageBody>
   </View>;
 }
 function Detail({item,back,edit,chrome}){
   const {t}=useTheme();
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} backLabel="Back to history" onBack={back} eyebrow={`${item.date} · ${item.project||'No project'}`} title={item.task}/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={18}>
         <HardCard shadow={5} radius={22} overflow="hidden" outerStyle={s.stageOverlap} style={s.detailPanel}>
           <View style={[s.detailTag,{backgroundColor:t.mint,borderColor:t.isDark?'#09101B':C.ink}]}><Txt style={[s.detailTagText,{color:t.mintText}]}>{item.category}</Txt></View>
@@ -1098,7 +1416,7 @@ function Detail({item,back,edit,chrome}){
       <Reveal delay={130} y={14}>
         <Primary onPress={edit} arrow style={{marginTop:18}}>Edit this note</Primary>
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
 function Insights({snags,go,compact,chrome}){
@@ -1114,7 +1432,7 @@ function Insights({snags,go,compact,chrome}){
   const labels=['4 wks ago','3 wks','2 wks','Last wk','This wk'];
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow="Your week at a glance" title="Your" accent="insights" subtitle="Small patterns that help your days feel lighter."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={18}>
         <View style={[s.statGrid,compact&&{flexDirection:'column'},s.stageOverlap]}>
           <Stat compact={compact} icon="◉" tint={t.coralBg} iconColor={t.isDark?t.coral:C.ink} value={top[0]} label={topLabel}/>
@@ -1139,7 +1457,7 @@ function Insights({snags,go,compact,chrome}){
         <View style={s.stack}>{Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([c,n],idx)=><Reveal key={c} delay={290+idx*55} y={10}><Card style={s.blocker}><CategoryMark category={c}/><View style={{flex:1}}><Txt style={[s.cardTitle,{color:t.ink}]}>{c}</Txt><Txt style={[s.meta,{color:t.muted}]}>{n} {n===1?'snag':'snags'} in your log</Txt></View><Txt style={[s.lost,{color:t.ink,backgroundColor:t.badgeBg,borderColor:t.cardBorder}]}>{snags.length?Math.round(100*n/snags.length):0}%</Txt></Card></Reveal>)}</View>
         {!snags.length&&<Empty title="No patterns yet" text="Keep logging the snags that interrupt your work."/>}
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
 function Stat({icon,value,label,tint,iconColor,compact=false}){const {t}=useTheme();return <HardCard hoverable shadow={4} radius={18} outerStyle={compact?undefined:{flex:1,minWidth:0}} style={s.stat}><View style={[s.statIconBox,{backgroundColor:tint??t.mint,borderColor:t.isDark?'#09101B':C.ink}]}><Txt style={[s.statIcon,{color:iconColor??t.mintText}]}>{icon}</Txt></View><View><Txt numberOfLines={2} style={[s.statValue,{color:t.ink}]}>{value}</Txt><Txt style={[s.statLabel,{color:t.muted}]}>{label}</Txt></View></HardCard>}
@@ -1148,7 +1466,7 @@ function Library({fixes,setFixes,notify,chrome}){
   const change=(id,state)=>{setFixes(old=>{const next={...old};if(next[id]===state)delete next[id];else next[id]=state;return next});notify(state==='saved'?'Saved for next time.':'Nice one — marked as tried.');};
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow="Little ideas worth trying" title="Fix" accent="library" subtitle="Tiny habits that keep tomorrow smoother."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <View style={[s.stack,s.stageOverlap]}>
         {fixIdeas.map((f,idx)=><Reveal key={f.id} delay={40+idx*70} y={16}><HardCard hoverable shadow={4} radius={18} border={2} style={s.fixCard}>
           <View style={s.fixTop}><View style={[s.fixSymbol,{backgroundColor:t.mint,borderColor:t.isDark?'#09101B':C.ink}]}><Txt style={{color:t.mintText,fontSize:20,fontWeight:'800'}}>{f.icon}</Txt></View><View style={{flex:1}}><Txt style={[s.cardTitle,{color:t.ink}]}>{f.title}</Txt><Txt style={[s.fixDesc,{color:t.muted}]}>{f.desc}</Txt></View></View>
@@ -1167,7 +1485,7 @@ function Library({fixes,setFixes,notify,chrome}){
           <Txt style={[s.savedNote,{color:t.darkCardSub}]}>Right here whenever you need a shortcut.</Txt>
         </HardCard>
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
 function SnagThreadArt({wide,subtle}){
@@ -1416,13 +1734,13 @@ function AdminPage({data,busy,error,retry,chrome}){
   const {t}=useTheme();
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} eyebrow="SNAG admin" title="Admin" accent="overview" subtitle="A read-only view of accounts and recent activity."/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       {busy&&!data?<View style={s.stageOverlap}><Empty title="Loading overview…" text="Fetching the latest numbers."/></View>:error&&!data?<View style={s.stageOverlap}><Empty title="Couldn’t load admin data" text={error}/><TapScale onPress={retry} scaleTo={0.94} style={{alignSelf:'center',marginTop:10}}><Txt style={[s.textButton,{color:t.textBtn}]}>Try again →</Txt></TapScale></View>:<>
         <Reveal delay={40} y={16}><View style={[s.adminStats,s.stageOverlap]}><AdminStat label="Accounts" value={data?.users??0} icon="◉" tint={t.mint}/><AdminStat label="Snags" value={data?.snags??0} icon="↗" tint={t.coralBg}/><AdminStat label="Min / wk" value={data?.minutesThisWeek??0} icon="◷" tint={t.isDark?t.cardAlt:'#FFF4E4'}/></View></Reveal>
         <Section title="Recent activity" action="Refresh" onAction={()=>retry()}/>
         {data?.recent?.length?<View style={s.stack}>{data.recent.map((item,idx)=><Reveal key={item.id} delay={Math.min(100+idx*45,320)} y={12}><Card style={s.adminRow}><CategoryMark category={item.category}/><View style={{flex:1,minWidth:0}}><Txt numberOfLines={1} style={[s.cardTitle,{color:t.ink}]}>{item.task}</Txt><Txt numberOfLines={1} style={[s.meta,{color:t.muted}]}>{item.userName} · {item.userPhone||item.userEmail||''}</Txt></View><Txt style={[s.lost,{color:t.ink,backgroundColor:t.badgeBg,borderColor:t.cardBorder}]}>{minsLabel(item.minutes)}</Txt></Card></Reveal>)}</View>:<Empty title="No activity yet" text="New snags will appear here as people log them."/>}
       </>}
-    </View>
+    </PageBody>
   </View>;
 }
 function AdminStat({label,value,icon,tint}){const {t}=useTheme();return <HardCard hoverable shadow={4} radius={16} border={1.75} outerStyle={{flex:1,minWidth:0}} style={s.adminStat}><View style={[s.statIconBox,{backgroundColor:tint??t.mint,borderColor:t.isDark?'#09101B':C.ink,width:32,height:32,borderRadius:9}]}><Txt style={[s.statIcon,{fontSize:16,color:tint===t.mint?t.mintText:t.ink}]}>{icon}</Txt></View><View><Txt style={[s.adminValue,{color:t.ink}]}>{value}</Txt><Txt style={[s.statLabel,{color:t.muted}]}>{label}</Txt></View></HardCard>}
@@ -1435,10 +1753,10 @@ function Profile({reminders,setReminders,goal,setGoal,theme,setTheme,notify,snag
   const themeChoices=[['Warm light','Light'],['Dark','Dark'],['System','System']];
   return <View style={[s.pageWrap,{backgroundColor:t.paper}]}>
     <PageStage chrome={chrome} extra={extra}/>
-    <View style={[s.pageBody,{paddingHorizontal:chrome.pad}]}>
+    <PageBody pad={chrome.pad}>
       <Reveal delay={40} y={18}>
         <HardCard shadow={5} radius={20} outerStyle={s.stageOverlap} style={s.settings}>
-          <View style={[s.settingRow,{borderColor:t.divider}]}><View style={{flex:1}}><Txt style={[s.cardTitle,{color:t.ink}]}>Gentle reminders</Txt><Txt style={[s.settingSub,{color:t.muted}]}>A friendly nudge to jot down snags</Txt></View><Switch accessibilityLabel="Gentle reminders" value={reminders} onValueChange={setReminders} trackColor={{false:t.switchOff,true:t.coral}} thumbColor={t.switchThumb}/></View>
+          <View style={[s.settingRow,{borderColor:t.divider}]}><View style={{flex:1}}><Txt style={[s.cardTitle,{color:t.ink}]}>Gentle reminders</Txt><Txt style={[s.settingSub,{color:t.muted}]}>A friendly nudge to jot down snags</Txt></View><Switch accessibilityLabel="Gentle reminders" value={reminders} onValueChange={v=>{haptic('select');setReminders(v);}} trackColor={{false:t.switchOff,true:t.coral}} thumbColor={t.switchThumb}/></View>
           <View style={[s.settingRow,{borderColor:t.divider}]}><View style={{flex:1}}><Txt style={[s.cardTitle,{color:t.ink}]}>Weekly goal</Txt><Txt style={[s.settingSub,{color:t.muted}]}>How many patterns you’d like to spot</Txt></View><View style={s.smallControl}><TapScale accessibilityLabel="Decrease weekly goal" scaleTo={0.84} onPress={()=>setGoal(Math.max(1,goal-1))} style={[s.ctrlBtn,{backgroundColor:t.cardAlt,borderColor:t.cardBorder}]}><Txt style={[s.controlText,{color:t.ink}]}>−</Txt></TapScale><NumberPop value={goal} style={[s.goalText,{color:t.ink}]}/><TapScale accessibilityLabel="Increase weekly goal" scaleTo={0.84} onPress={()=>setGoal(Math.min(10,goal+1))} style={[s.ctrlBtn,{backgroundColor:t.cardAlt,borderColor:t.cardBorder}]}><Txt style={[s.controlText,{color:t.ink}]}>＋</Txt></TapScale></View></View>
           <View style={[s.settingRow,{borderBottomWidth:0,flexDirection:'column',alignItems:'stretch',gap:10}]}>
             <View><Txt style={[s.cardTitle,{color:t.ink}]}>Theme</Txt><Txt style={[s.settingSub,{color:t.muted}]}>Pick whatever feels easiest on your eyes</Txt></View>
@@ -1458,7 +1776,7 @@ function Profile({reminders,setReminders,goal,setGoal,theme,setTheme,notify,snag
           <Txt style={[s.signOutText,{color:t.signOutText}]}>Sign out</Txt>
         </PressableHard>
       </Reveal>
-    </View>
+    </PageBody>
   </View>;
 }
 
@@ -1478,14 +1796,14 @@ async function exportSnags(snags,notify){
 function Empty({title,text}){const {t}=useTheme();return <View style={[s.empty,{backgroundColor:t.emptyBg,borderColor:t.emptyBorder}]}><Txt style={[s.emptyTitle,{color:t.ink}]}>{title}</Txt><Txt style={[s.emptyText,{color:t.muted}]}>{text}</Txt></View>}
 
 const s=StyleSheet.create({
- safe:{flex:1,backgroundColor:C.paper},splashOverlay:{...StyleSheet.absoluteFillObject,alignItems:'center',justifyContent:'center',zIndex:999,overflow:'hidden'},splashBg:{position:'absolute',top:0,left:0,right:0,bottom:0,width:'100%',height:'100%'},splashMarkWrap:{width:136,height:136,position:'relative'},app:{flex:1,width:'100%',alignSelf:'center',backgroundColor:C.paper},appAuth:{backgroundColor:C.paper},appAuthWide:{justifyContent:'center',backgroundColor:C.ink,paddingVertical:24,paddingHorizontal:24},flex:{flex:1},brand:{flexDirection:'row',alignItems:'center'},
+ root:{flex:1},safe:{flex:1,backgroundColor:C.paper},splashOverlay:{position:'absolute',top:0,right:0,bottom:0,left:0,alignItems:'center',justifyContent:'center',zIndex:999,overflow:'hidden'},splashBg:{position:'absolute',top:0,left:0,right:0,bottom:0},splashMarkWrap:{width:200,alignItems:'center',justifyContent:'center',position:'relative'},splashMarkIcon:{width:120,height:120},splashWordmark:{width:120,height:40,marginTop:6},splashWaiting:{position:'absolute',top:'100%',left:-40,right:-40,marginTop:22,minHeight:32,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8},app:{flex:1,width:'100%',alignSelf:'center',backgroundColor:C.paper},appAuth:{backgroundColor:C.paper},appAuthWide:{justifyContent:'center',backgroundColor:C.ink,paddingVertical:24,paddingHorizontal:24},flex:{flex:1},brand:{flexDirection:'row',alignItems:'center'},
  lockupRow:{flexDirection:'row',alignItems:'center',gap:9},
  wordRow:{flexDirection:'row',alignItems:'flex-end',gap:3},
  wordTitle:{fontFamily:'SmoochSans_900Black',fontSize:28,lineHeight:28,letterSpacing:3.2,includeFontPadding:false},
  wordDot:{width:5.5,height:5.5,borderRadius:3,marginBottom:4},
- pageWrap:{flex:1,backgroundColor:C.paper},
- pageBody:{paddingBottom:12},
- stage:{backgroundColor:C.ink,overflow:'hidden',position:'relative',paddingTop:18,paddingBottom:46},
+ pageWrap:{flex:1,width:'100%',backgroundColor:C.paper},
+ pageBody:{width:'100%',paddingBottom:12},
+ stage:{width:'100%',backgroundColor:C.ink,overflow:'hidden',position:'relative',paddingTop:18,paddingBottom:46},
  stageCompact:{paddingBottom:38},
  stageInner:{position:'relative',zIndex:2},
  stageTopBar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
@@ -1505,7 +1823,7 @@ const s=StyleSheet.create({
  themeSegBtn:{flex:1,minHeight:38,borderRadius:8,alignItems:'center',justifyContent:'center'},
  themeSegText:{fontSize:15,fontWeight:'800'},
  avatarText:{color:C.ink,fontSize:18,fontWeight:'900'},
- scroll:{flexGrow:1,paddingBottom:24,backgroundColor:C.paper},
+ scroll:{flexGrow:1,width:'100%',paddingBottom:24,backgroundColor:C.paper},
  text:{fontFamily:'SmoochSans_600SemiBold',fontWeight:'normal',color:C.ink},
  eyebrow:{fontSize:15,fontWeight:'700',letterSpacing:0,color:C.muted},
  h1:{fontSize:36,lineHeight:42,fontWeight:'800',letterSpacing:-.2,color:C.ink,marginTop:6,marginBottom:7},
@@ -1565,9 +1883,18 @@ const s=StyleSheet.create({
  toast:{position:'absolute',alignSelf:'center',backgroundColor:C.ink,borderWidth:2,borderColor:C.mint,borderRadius:12,paddingHorizontal:16,paddingVertical:11},
  toastText:{fontSize:17,lineHeight:22,color:C.paper,fontWeight:'700'},
  formCard:{paddingHorizontal:18,paddingTop:18,paddingBottom:18},
- field:{marginBottom:15},
+ field:{marginBottom:16},
+ labelRow:{flexDirection:'row',alignItems:'baseline',justifyContent:'space-between',gap:8,marginBottom:7},
+ fieldCount:{fontSize:13,fontWeight:'700',letterSpacing:0.3},
  label:{fontSize:17,lineHeight:21,fontWeight:'800',color:C.ink,marginBottom:7},
  hint:{fontSize:15,fontWeight:'600',color:C.muted},
+ snagInputOuter:{position:'relative',marginRight:3,marginBottom:3},
+ snagInputShadow:{position:'absolute',top:3,left:3,right:-3,bottom:-3,borderRadius:12},
+ snagInputBox:{flexDirection:'row',alignItems:'stretch',borderWidth:2,borderRadius:12,overflow:'hidden',minHeight:50},
+ snagInputRail:{width:42,alignItems:'center',justifyContent:'center',borderRightWidth:2,flexShrink:0},
+ snagInputRailTop:{justifyContent:'flex-start',paddingTop:14},
+ snagInputField:{flex:1,minWidth:0,fontFamily:'SmoochSans_600SemiBold',fontWeight:'normal',paddingHorizontal:13,paddingVertical:11,fontSize:19,minHeight:46},
+ snagInputMultiline:{minHeight:92,paddingTop:12},
  input:{fontFamily:'SmoochSans_600SemiBold',fontWeight:'normal',width:'100%',borderWidth:1.75,borderColor:'#D3D9D6',borderRadius:13,backgroundColor:'#FFFCF9',color:C.ink,paddingHorizontal:14,paddingVertical:12,fontSize:19,minHeight:50},
  inputFocus:{borderColor:C.ink,backgroundColor:'#FFFFFF'},
  multiline:{minHeight:88},

@@ -5,12 +5,12 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "icon": "./assets/brand/snag-icon.png",
+    "icon": "./assets/brand/snag-launcher.png",
     "android": {
       "package": "com.snag.mobile",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/brand/snag-icon-foreground.png",
-        "backgroundColor": "#FFFCF9"
+        "foregroundImage": "./assets/brand/snag-launcher-foreground.png",
+        "backgroundColor": "#17243A"
       }
     },
     "ios": {
@@ -24,8 +24,8 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/brand/snag-icon-foreground.png",
-          "imageWidth": 128,
+          "image": "./assets/brand/snag-android-splash.png",
+          "imageWidth": 240,
           "backgroundColor": "#17243A"
         }
       ],
